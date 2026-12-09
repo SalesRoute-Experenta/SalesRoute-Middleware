@@ -170,10 +170,10 @@ class ExperentaCRMAdapter(CRMAdapter):
     def get_producto(self, record_id: str) -> dict:
         raise NotImplementedError("Productos: pendiente en CRM Experenta")
 
-    def get_solicitudes(self) -> list[dict]:
+    def get_solicitudes(self, vendedor_id: str | None, cliente_id: str | None = None) -> list[dict]:
         raise NotImplementedError("Solicitudes: pendiente en CRM Experenta")
 
-    def crear_solicitud(self, data: dict) -> dict:
+    def crear_solicitud(self, vendedor_id: str | None, data: dict) -> dict:
         raise NotImplementedError("Solicitudes: pendiente en CRM Experenta")
 
     def get_promos(self) -> list[dict]:

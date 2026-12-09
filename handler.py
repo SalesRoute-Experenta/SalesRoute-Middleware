@@ -112,9 +112,9 @@ def handler(event, context):
 
         # Solicitudes
         if path == "/solicitudes" and method == "GET":
-            return _ok(adapter.get_solicitudes())
+            return _ok(adapter.get_solicitudes(vendedor_id, qs.get("cliente_id")))
         if path == "/solicitudes" and method == "POST":
-            return _ok(adapter.crear_solicitud(body))
+            return _ok(adapter.crear_solicitud(vendedor_id, body))
 
         # Promos
         if path == "/promos" and method == "GET":

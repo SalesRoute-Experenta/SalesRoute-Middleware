@@ -43,6 +43,8 @@ Opcional: `"utc_offset": "-06:00"` define la zona horaria del tenant para `GET /
 
 Opcional: `"promos_source": "salesforce" | "dynamodb"` (default `salesforce`). Con `dynamodb` las promos salen de la tabla del gestor web `promos-app` (ver "Fuente de promociones"). Cualquier otro valor da 500 al cargar el tenant.
 
+Opcional: `"solicitudes_tipo_registro": "<DeveloperName>"` tipo de registro de Case para las solicitudes. Sin él, Salesforce usa el tipo por defecto del usuario de integración. Si no existe o está inactivo: 500.
+
 Para `experenta_crm`:
 
 ```json
@@ -59,6 +61,10 @@ Para `experenta_crm`:
 3. Registrar en `handler.py` → función `_get_adapter()`.
 4. Crear secreto en Secrets Manager con `crm_type` correspondiente.
 5. Crear usuario Cognito con `custom:tenant_id` = nombre del secreto y `custom:vendedor_id` = Id del vendedor en el CRM.
+
+## Solicitudes
+
+Contrato: `Claude outputs/CONTRATO-app-solicitudes-v1.md`. Solicitud = Case con `Origin` «App NUGO», `OwnerId` = vendedor, `Type` según el tipo (`cambio_datos`, `cambio_ubicacion`, `inactivar_cliente`) y `UUID__c` = `id_local`. Solo para clientes de la cartera. El Middleware arma `Subject` y `Description` («valor actual → valor nuevo») y crea con `Sforce-Auto-Assign: FALSE` para que una regla de asignación de soporte no cambie el dueño. Estado: `Status` «Aprobada» → `aprobada`, «Rechazada» → `rechazada`, cualquier otro → `abierta`. No hay `PUT` ni `DELETE`. La org necesita los valores de lista, `Case.UUID__c` y los estados «Aprobada»/«Rechazada» (cerrados) — ver la sección 5 del contrato.
 
 ## Endpoints
 
@@ -81,8 +87,8 @@ Para `experenta_crm`:
 | GET    | /prospectos/{id}   | Prospecto por ID si es del vendedor, de la app y sin convertir (404 si no) |
 | POST   | /prospectos        | Crear prospecto; idempotente por `id_local` (`UUID__c`). Responde el prospecto completo |
 | PUT/PATCH | /prospectos/{id} | Editar: campo ausente no se toca, `null` lo borra (salvo obligatorios). Responde el prospecto |
-| GET    | /solicitudes       | Lista solicitudes             |
-| POST   | /solicitudes       | Crear solicitud               |
+| GET    | /solicitudes       | Solicitudes del vendedor: hoy, abiertas y cerradas en 7 días |
+| POST   | /solicitudes       | Crear solicitud (Case), idempotente por `id_local` |
 | GET    | /visitas           | Visitas de hoy del vendedor (zona horaria del tenant); no acepta otra fecha |
 | GET    | /visitas/{id}      | Detalle con check in / check out |
 | PUT/PATCH | /visitas/{id}   | Check in o check out con coordenadas |

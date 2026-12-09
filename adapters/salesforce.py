@@ -3,6 +3,7 @@ import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+import requests
 from requests.exceptions import HTTPError
 
 from adapters.base import ConflictError, CRMAdapter
@@ -99,6 +100,8 @@ class SalesforceAdapter(CRMAdapter):
         # Origen (LeadSource) de los Leads que crea la app; GET /prospectos solo muestra esos.
         # "" en el secreto = sin filtro por origen (todos los Leads del vendedor).
         self.prospectos_lead_source = creds.get("prospectos_lead_source", self._LEAD_SOURCE)
+        # Tipo de registro de Case para solicitudes (DeveloperName). Opcional: sin él, el tipo por defecto del usuario.
+        self.solicitudes_tipo_registro = creds.get("solicitudes_tipo_registro") or None
 
     def _cuentas_genericas(self) -> list[str]:
         """Cuentas genéricas (Account.EsGenerico__c = true) donde se guardan los pedidos de prospectos: Order exige
@@ -875,30 +878,226 @@ class SalesforceAdapter(CRMAdapter):
         }
 
     # ── Solicitudes ───────────────────────────────────────────────────────────
+    # Contrato: Claude outputs/CONTRATO-app-solicitudes-v1.md. Una solicitud es un Case con Origin "App NUGO",
+    # dueño = vendedor y UUID__c = id_local. El vendedor no edita ni borra solicitudes: solo crea y consulta.
 
-    def get_solicitudes(self) -> list[dict]:
-        data = self.sf.query(
-            "SELECT Id, CaseNumber, Subject, Status, AccountId FROM Case ORDER BY CreatedDate DESC"
-        )
-        return [self._solicitud(r) for r in data.get("records", [])]
+    _SOLICITUD_ORIGEN = "App NUGO"
+    _SOLICITUD_TIPOS = {
+        "cambio_datos":      "Cambio de datos",
+        "cambio_ubicacion":  "Cambio de ubicación",
+        "inactivar_cliente": "Inactivar cliente",
+    }
+    _SOLICITUD_ESTADOS = {"Aprobada": "aprobada", "Rechazada": "rechazada"}  # cualquier otro Status = abierta
+    _SOLICITUD_CAMPOS = {
+        "cambio_datos":      {"cambios"},
+        "cambio_ubicacion":  {"lat", "lng", "precision_m"},
+        "inactivar_cliente": {"motivo"},
+    }
+    _SOLICITUD_FIELDS = "Id, UUID__c, CaseNumber, AccountId, Type, Status, CreatedDate, ClosedDate"
+    _SOLICITUD_DIAS_CERRADAS = 7
+    _CAMBIOS_DATOS = {"nombre_negocio": "Nombre del negocio", "tel": "Teléfono",
+                      "direccion": "Dirección", "dias_visita": "Días de visita"}
 
-    def crear_solicitud(self, data: dict) -> dict:
+    def get_solicitudes(self, vendedor_id: str | None, cliente_id: str | None = None) -> list[dict]:
+        """Las del día (zona del tenant), las abiertas y las cerradas en los últimos 7 días. Máximo 200."""
+        self._cartera_venta(vendedor_id)  # 403 sin vendedor, módulo o moneda
+        hoy = datetime.combine(datetime.now(self.zona).date(), datetime.min.time(), self.zona)
+        cerradas_desde = hoy - timedelta(days=self._SOLICITUD_DIAS_CERRADAS)
+        filtro_cliente = f" AND AccountId = '{_safe_id(cliente_id)}'" if cliente_id else ""
+        recs = self.sf.query(
+            f"SELECT {self._SOLICITUD_FIELDS} FROM Case "
+            f"WHERE OwnerId = '{_safe_id(vendedor_id)}' AND Origin = '{self._SOLICITUD_ORIGEN}'{filtro_cliente} "
+            f"AND (CreatedDate >= {_sf_datetime(hoy)} OR IsClosed = false OR ClosedDate >= {_sf_datetime(cerradas_desde)}) "
+            f"ORDER BY CreatedDate DESC LIMIT 200"
+        ).get("records") or []
+        return [self._solicitud(r) for r in recs]
+
+    def crear_solicitud(self, vendedor_id: str | None, data: dict) -> dict:
+        self._cartera_venta(vendedor_id)  # 403 antes de validar
+        if not isinstance(data, dict):
+            raise ValueError("Dato inválido: el body debe ser un objeto")
+        id_local = data.get("id_local")
+        if not isinstance(id_local, str) or not self._ID_LOCAL_RE.match(id_local):
+            raise ValueError("Campo requerido: id_local (1 a 36 letras, números o guiones)")
+        # Reintento: se devuelve la ya creada aunque el cliente haya salido de la cartera mientras tanto.
+        existente = self._solicitud_por_id_local(id_local, vendedor_id)
+        if existente:
+            return existente
+
+        tipo = data.get("tipo")
+        if tipo not in self._SOLICITUD_TIPOS:
+            raise ValueError(f"Campo requerido: tipo ({', '.join(self._SOLICITUD_TIPOS)})")
+        permitidos = {"id_local", "cliente_id", "tipo", "fecha_local", "comentario"} | self._SOLICITUD_CAMPOS[tipo]
+        sobrantes = sorted(set(data) - permitidos)
+        if sobrantes:
+            raise ValueError(f"Dato inválido: campos no permitidos para {tipo}: {', '.join(sobrantes)}")
+        fecha_local = _timestamp(data, "fecha_local")
+        comentario = self._texto_solicitud(data, "comentario", 1000, requerido=False)
+
+        cliente = self._cliente_solicitud(vendedor_id, data.get("cliente_id"))  # 404 si no está en la cartera
+        if tipo == "cambio_datos":
+            lineas = self._detalle_cambio_datos(cliente, data.get("cambios"))
+        elif tipo == "cambio_ubicacion":
+            lineas = self._detalle_cambio_ubicacion(cliente, data)
+        else:
+            lineas = [f"Motivo: {self._texto_solicitud(data, 'motivo', 255)}"]
+        if comentario:
+            lineas.append(f"Comentario: {comentario}")
+        lineas += ["", f"Solicitado por: {self._nombre_usuario(vendedor_id)}",
+                   f"Creada en el celular: {fecha_local.isoformat()}"]
+
+        nombre = cliente.get("Nombre_de_negocio__c") or cliente.get("Name") or cliente["Id"]
         payload = {
-            "AccountId": data.get("cliente_id"),
-            "Subject":   data.get("asunto"),
-            "Status":    "New",
-            "Origin":    "App Móvil",
+            "AccountId":   cliente["Id"],
+            "OwnerId":     _safe_id(vendedor_id),
+            "Origin":      self._SOLICITUD_ORIGEN,
+            "Type":        self._SOLICITUD_TIPOS[tipo],
+            "Subject":     f"{self._SOLICITUD_TIPOS[tipo]} · {nombre}"[:255],
+            "Description": "\n".join(lineas),
+            "UUID__c":     id_local,
         }
-        return self.sf.create("Case", {k: v for k, v in payload.items() if v is not None})
+        tipo_registro = self._tipo_registro_case()
+        if tipo_registro:
+            payload["RecordTypeId"] = tipo_registro
+        try:
+            nuevo_id = self._crear_case_sin_asignacion(payload)
+        except ValueError as e:
+            # Dos envíos simultáneos con el mismo id_local: gana uno; el otro devuelve el ya creado.
+            existente = "DUPLICATE_VALUE" in str(e) and self._solicitud_por_id_local(id_local, vendedor_id)
+            if existente:
+                return existente
+            raise
+        recs = self.sf.query(f"SELECT {self._SOLICITUD_FIELDS} FROM Case WHERE Id = '{_safe_id(nuevo_id)}' LIMIT 1").get("records") or []
+        return self._solicitud(recs[0]) if recs else {"id": nuevo_id, "id_local": id_local}
 
     def _solicitud(self, r: dict) -> dict:
+        tipos = {v: k for k, v in self._SOLICITUD_TIPOS.items()}
         return {
-            "id":         r["Id"],
-            "numero":     r.get("CaseNumber"),
-            "asunto":     r.get("Subject"),
-            "estado":     r.get("Status"),
-            "cliente_id": r.get("AccountId"),
+            "id":             r["Id"],
+            "id_local":       r.get("UUID__c"),
+            "numero":         r.get("CaseNumber"),
+            "cliente_id":     r.get("AccountId"),
+            "tipo":           tipos.get(r.get("Type")),
+            "estado":         self._SOLICITUD_ESTADOS.get(r.get("Status"), "abierta"),
+            "fecha_creacion": r.get("CreatedDate"),
+            "fecha_cierre":   r.get("ClosedDate"),
         }
+
+    def _solicitud_por_id_local(self, id_local: str, vendedor_id: str) -> dict | None:
+        """Solicitud ya creada con ese id_local (reintento). Si es de otro vendedor: 409."""
+        recs = self.sf.query(
+            f"SELECT {self._SOLICITUD_FIELDS}, OwnerId FROM Case WHERE UUID__c = '{id_local}' LIMIT 1"
+        ).get("records") or []
+        if not recs:
+            return None
+        if recs[0].get("OwnerId") != _safe_id(vendedor_id):
+            raise ConflictError(f"El id_local {id_local} ya está en uso")
+        return self._solicitud(recs[0])
+
+    def _cliente_solicitud(self, vendedor_id: str | None, cliente_id) -> dict:
+        # Mismo filtro que GET /clientes/{id}: inexistente, inválido o ajeno responden igual (404).
+        if not isinstance(cliente_id, str) or not _SF_ID_RE.match(cliente_id):
+            raise ValueError(f"Cliente {cliente_id} no encontrado")
+        recs = self.sf.query(
+            f"SELECT {self._CLIENTE_FIELDS} FROM Account "
+            f"WHERE Id = '{cliente_id}' AND {self._cartera_venta(vendedor_id)} LIMIT 1"
+        ).get("records") or []
+        if not recs:
+            raise ValueError(f"Cliente {cliente_id} no encontrado")
+        return recs[0]
+
+    @staticmethod
+    def _texto_solicitud(data: dict, campo: str, maximo: int, requerido: bool = True) -> str | None:
+        valor = data.get(campo)
+        if valor is None and not requerido:
+            return None
+        if not isinstance(valor, str) or not valor.strip():
+            if requerido:
+                raise ValueError(f"Campo requerido: {campo}")
+            raise ValueError(f"Dato inválido: {campo} debe ser texto")
+        valor = valor.strip()
+        if len(valor) > maximo:
+            raise ValueError(f"Dato inválido: {campo} admite hasta {maximo} caracteres")
+        return valor
+
+    def _detalle_cambio_datos(self, cliente: dict, cambios) -> list[str]:
+        if not isinstance(cambios, dict) or not cambios:
+            raise ValueError(f"Campo requerido: cambios (al menos uno de {', '.join(self._CAMBIOS_DATOS)})")
+        sobrantes = sorted(set(cambios) - set(self._CAMBIOS_DATOS))
+        if sobrantes:
+            raise ValueError(f"Dato inválido: campos no permitidos en cambios: {', '.join(sobrantes)}")
+        actual = self._cliente(cliente)
+        lineas = []
+        for campo, etiqueta in self._CAMBIOS_DATOS.items():
+            if campo not in cambios:
+                continue
+            if campo == "dias_visita":
+                nuevo = self._dias_solicitud(cambios[campo])
+                antes, despues = ", ".join(actual["dias_visita"]) or "(sin días)", ", ".join(nuevo)
+                igual = set(nuevo) == set(actual["dias_visita"])
+            else:
+                nuevo = self._texto_solicitud(cambios, campo, 40 if campo == "tel" else 255)
+                antes, despues = actual.get(campo) or "(vacío)", nuevo
+                igual = (actual.get(campo) or "").strip() == nuevo
+            lineas.append(f"{etiqueta}: {antes} → {despues}" + (" (ya tiene este valor)" if igual else ""))
+        return lineas
+
+    def _dias_solicitud(self, dias) -> list[str]:
+        validos = self._dias_visita_cuenta()
+        if (not isinstance(dias, list) or not 1 <= len(dias) <= 7 or len(set(dias)) != len(dias)
+                or any(d not in validos for d in dias)):
+            raise ValueError(f"Dato inválido: dias_visita debe tener de 1 a 7 días sin repetir, de: {', '.join(validos)}")
+        return [d for d in validos if d in dias]  # en el orden de la semana
+
+    def _dias_visita_cuenta(self) -> list[str]:
+        """Valores activos de Account.Dias_de_visita__c (una consulta por invocación)."""
+        if "_dias_cuenta_cache" not in self.__dict__:
+            campos = {f["name"]: f for f in self.sf.describe("Account").get("fields", [])}
+            self._dias_cuenta_cache = [v["value"] for v in (campos.get("Dias_de_visita__c") or {}).get("picklistValues", [])
+                                       if v.get("active")]
+        return self._dias_cuenta_cache
+
+    def _detalle_cambio_ubicacion(self, cliente: dict, data: dict) -> list[str]:
+        lat, lng = _coordenada(data, "lat", 90), _coordenada(data, "lng", 180)
+        precision = data.get("precision_m")
+        if precision is not None and (isinstance(precision, bool) or not isinstance(precision, (int, float)) or precision < 0):
+            raise ValueError("Dato inválido: precision_m debe ser un número mayor o igual a 0")
+        mapa = lambda la, ln: f"{la:.6f},{ln:.6f} (https://maps.google.com/?q={la:.6f},{ln:.6f})"
+        la0, ln0 = cliente.get("Location__Latitude__s"), cliente.get("Location__Longitude__s")
+        actual = mapa(la0, ln0) if la0 is not None and ln0 is not None else "(sin ubicación)"
+        nueva = mapa(lat, lng) + (f", precisión {precision:g} m" if precision is not None else "")
+        return [f"Ubicación actual: {actual}", f"Ubicación nueva: {nueva}"]
+
+    def _nombre_usuario(self, usuario_id: str) -> str:
+        recs = self.sf.query(f"SELECT Name FROM User WHERE Id = '{_safe_id(usuario_id)}' LIMIT 1").get("records") or []
+        return recs[0]["Name"] if recs else usuario_id
+
+    def _tipo_registro_case(self) -> str | None:
+        """Id del tipo de registro de Case para solicitudes, si el secreto del tenant define
+        "solicitudes_tipo_registro" (DeveloperName). Sin él, Salesforce usa el tipo por defecto del usuario de
+        integración. Un DeveloperName que no existe en la org es error de configuración (500)."""
+        nombre = self.solicitudes_tipo_registro
+        if not nombre:
+            return None
+        if "_rt_case_cache" not in self.__dict__:
+            if not re.match(r"^[A-Za-z][A-Za-z0-9_]{0,79}$", nombre):
+                raise RuntimeError(f"solicitudes_tipo_registro inválido en el secreto del tenant: {nombre!r}")
+            recs = self.sf.query(f"SELECT Id FROM RecordType WHERE SobjectType = 'Case' AND DeveloperName = '{nombre}' "
+                                 f"AND IsActive = true LIMIT 1").get("records") or []
+            if not recs:
+                raise RuntimeError(f"Tipo de registro de Case {nombre!r} no encontrado o inactivo")
+            self._rt_case_cache = recs[0]["Id"]
+        return self._rt_case_cache
+
+    def _crear_case_sin_asignacion(self, payload: dict) -> str:
+        """Crea el Case sin correr reglas de asignación (Sforce-Auto-Assign: FALSE): el dueño queda el vendedor
+        aunque la org tenga una regla activa para soporte. Un 400 de Salesforce sale como 400 (no reintentable)."""
+        resp = requests.post(f"{self.sf._base()}/sobjects/Case",
+                             headers={**self.sf._headers(), "Sforce-Auto-Assign": "FALSE"}, json=payload, timeout=30)
+        if resp.status_code == 400:
+            raise ValueError(f"Dato inválido: {_mensaje_sf(resp)}")
+        resp.raise_for_status()
+        return resp.json()["id"]
 
     # ── Listas de precios ─────────────────────────────────────────────────────
 
