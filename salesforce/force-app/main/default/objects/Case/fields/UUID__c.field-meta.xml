@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>UUID__c</fullName>
+    <caseSensitive>false</caseSensitive>
+    <description>id_local de la solicitud creada en la app NUGO; evita duplicados en reintentos.</description>
+    <externalId>true</externalId>
+    <label>UUID</label>
+    <length>36</length>
+    <required>false</required>
+    <unique>true</unique>
+    <type>Text</type>
+</CustomField>

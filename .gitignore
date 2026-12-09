@@ -24,3 +24,8 @@ payload*.json
 out*.json
 response*.json
 test_*.py
+
+# Salesforce CLI
+salesforce/.sf/
+salesforce/.sfdx/
+salesforce/herramientas/describe.json

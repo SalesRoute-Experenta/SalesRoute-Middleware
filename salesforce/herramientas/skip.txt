@@ -1,0 +1,8 @@
+ShippingState
+Location__Longitude__s
+ShippingCountry
+ShippingCity
+ShippingPostalCode
+ShippingStreet
+Location__Latitude__s
+Street

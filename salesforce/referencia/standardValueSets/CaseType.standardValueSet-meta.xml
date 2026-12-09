@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<StandardValueSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <sorted>false</sorted>
+    <standardValue>
+        <fullName>Five 9 Support</fullName>
+        <default>false</default>
+        <label>Five 9 Support</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Digex Support</fullName>
+        <default>false</default>
+        <label>Digex Support</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Salesforce Support</fullName>
+        <default>false</default>
+        <label>Salesforce Support</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Software Integration Issues</fullName>
+        <default>false</default>
+        <label>Software Integration Issues</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Cisco Licensing</fullName>
+        <default>false</default>
+        <label>Cisco Licensing</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Cisco Equipment Support</fullName>
+        <default>false</default>
+        <label>Cisco Equipment Support</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Infrastructure Support</fullName>
+        <default>false</default>
+        <label>Infrastructure Support</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Hardware Warranty Claims</fullName>
+        <default>false</default>
+        <label>Hardware Warranty Claims</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Others</fullName>
+        <default>false</default>
+        <label>Others</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Cambio de datos</fullName>
+        <default>false</default>
+        <label>Cambio de datos</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Cambio de ubicación</fullName>
+        <default>false</default>
+        <label>Cambio de ubicación</label>
+    </standardValue>
+    <standardValue>
+        <fullName>Inactivar cliente</fullName>
+        <default>false</default>
+        <label>Inactivar cliente</label>
+    </standardValue>
+</StandardValueSet>
