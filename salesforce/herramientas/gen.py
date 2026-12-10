@@ -25,7 +25,7 @@ for o, (r, c, e, d, va) in sorted(OBJ.items()):
     x += ["    <objectPermissions>", f"        <allowCreate>{b(c)}</allowCreate>", f"        <allowDelete>{b(d)}</allowDelete>", f"        <allowEdit>{b(e)}</allowEdit>",
           f"        <allowRead>{b(r)}</allowRead>", f"        <modifyAllRecords>false</modifyAllRecords>", f"        <object>{o}</object>", f"        <viewAllRecords>{b(va)}</viewAllRecords>", "    </objectPermissions>"]
 x += ["    <recordTypeVisibilities>", "        <recordType>Case.Solicitud_NUGO</recordType>", "        <visible>true</visible>", "    </recordTypeVisibilities>"]
-x += ["    <userPermissions>", "        <enabled>true</enabled>", "        <name>EditEvent</name>", "    </userPermissions>", "    <userPermissions>", "        <enabled>true</enabled>", "        <name>EditTask</name>", "    </userPermissions>", "    <userPermissions>", "        <enabled>true</enabled>", "        <name>ActivitiesAccess</name>", "    </userPermissions>", "</PermissionSet>"]
+x += ["    <userPermissions>", "        <enabled>true</enabled>", "        <name>ActivateOrder</name>", "    </userPermissions>", "    <userPermissions>", "        <enabled>true</enabled>", "        <name>EditEvent</name>", "    </userPermissions>", "    <userPermissions>", "        <enabled>true</enabled>", "        <name>EditTask</name>", "    </userPermissions>", "    <userPermissions>", "        <enabled>true</enabled>", "        <name>ActivitiesAccess</name>", "    </userPermissions>", "</PermissionSet>"]
 os.makedirs(SALIDA, exist_ok=True)
 open(os.path.join(SALIDA, "NUGO_Middleware.permissionset-meta.xml"), "w", encoding="utf-8").write("\n".join(x) + "\n")
 print("fieldPermissions:", sum(1 for l in x if l.strip() == "<fieldPermissions>"))

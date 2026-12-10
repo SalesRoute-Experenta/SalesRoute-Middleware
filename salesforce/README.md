@@ -47,3 +47,4 @@ python herramientas/gen.py
 - `usados.txt` es la lista de campos estándar que usa `adapters/salesforce.py`.
 - `skip.txt` son los campos que Salesforce no acepta sueltos, como los componentes de dirección y de geolocalización. En su lugar se usan los campos compuestos.
 - Con la licencia Salesforce Integration, **«Access Activities» (`ActivitiesAccess`) es obligatorio** para que Event funcione. «View All Activities» no lo permite la licencia.
+- **«Activar pedidos» (`ActivateOrder`) es obligatorio** para `POST /pedidos`: sin él, Salesforce rechaza el paso a `Activated` con `FAILED_ACTIVATION` y la app recibe `502 Error del CRM: 400`.
